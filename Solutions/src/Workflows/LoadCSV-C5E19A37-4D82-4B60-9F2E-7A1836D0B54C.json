@@ -1,0 +1,764 @@
+{
+  "properties": {
+    "connectionReferences": {
+      "shared_office365": {
+        "runtimeSource": "embedded",
+        "connection": {
+          "connectionReferenceLogicalName": "ya_sharedoffice365_loadcsv"
+        },
+        "api": {
+          "name": "shared_office365"
+        }
+      }
+    },
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        },
+        "CSV の読み込み 管理者のメール (ya_loadcsv_adminmail)": {
+          "defaultValue": "なし",
+          "type": "String",
+          "metadata": {
+            "schemaName": "ya_loadcsv_adminmail",
+            "description": "CSV を読み込むフローが失敗したときの通知の宛先。「なし」にすると通知しない"
+          }
+        }
+      },
+      "triggers": {
+        "manual": {
+          "type": "Request",
+          "kind": "Button",
+          "inputs": {
+            "schema": {
+              "type": "object",
+              "properties": {
+                "file": {
+                  "title": "CSVFile",
+                  "type": "object",
+                  "x-ms-dynamically-added": true,
+                  "description": "CSV ファイル (UTF-8) を選択してください",
+                  "x-ms-content-hint": "FILE",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "contentBytes": {
+                      "type": "string",
+                      "format": "byte"
+                    }
+                  }
+                }
+              },
+              "required": [
+                "file"
+              ]
+            }
+          }
+        }
+      },
+      "actions": {
+        "読み込み": {
+          "runAfter": {},
+          "type": "Scope",
+          "actions": {
+            "入力ファイル": {
+              "runAfter": {},
+              "type": "Compose",
+              "inputs": "@replace(decodeBase64(triggerBody()?['file']?['contentBytes']), decodeUriComponent('%EF%BB%BF'), '')",
+              "description": "UTF-8 として読み、BOM を除く"
+            },
+            "文字コードの確認": {
+              "runAfter": {
+                "入力ファイル": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "contains": [
+                  "@outputs('入力ファイル')",
+                  "@decodeUriComponent('%EF%BF%BD')"
+                ]
+              },
+              "actions": {
+                "文字コードの誤りを応答する": {
+                  "runAfter": {},
+                  "type": "Response",
+                  "kind": "PowerApp",
+                  "inputs": {
+                    "statusCode": 400,
+                    "body": {
+                      "header": "",
+                      "rows": "",
+                      "count": 0,
+                      "message": "UTF-8 として読めない文字があります。CSV を UTF-8 で保存し直してください。"
+                    },
+                    "schema": {
+                      "type": "object",
+                      "properties": {
+                        "header": {
+                          "title": "header",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "rows": {
+                          "title": "rows",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "count": {
+                          "title": "count",
+                          "x-ms-dynamically-added": true,
+                          "type": "number"
+                        },
+                        "message": {
+                          "title": "message",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "文字コードの誤りの通知先の確認": {
+                  "runAfter": {
+                    "文字コードの誤りを応答する": [
+                      "Succeeded",
+                      "Failed"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "contains": [
+                      "@parameters('CSV の読み込み 管理者のメール (ya_loadcsv_adminmail)')",
+                      "@@"
+                    ]
+                  },
+                  "actions": {
+                    "文字コードの誤りを管理者に通知する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_office365",
+                          "operationId": "SendEmailV2",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                        },
+                        "parameters": {
+                          "emailMessage/To": "@parameters('CSV の読み込み 管理者のメール (ya_loadcsv_adminmail)')",
+                          "emailMessage/Subject": "[CSV ファイルの読み込み] フローが失敗しました",
+                          "emailMessage/Body": "<p>フロー「CSV ファイルの読み込み」の実行に失敗しました。</p><p>UTF-8 として読めない文字があります。CSV を UTF-8 で保存し直してください。</p><p><a href=\"https://make.powerautomate.com/environments/@{workflow()?['tags']?['environmentName']}/flows/@{workflow()?['name']}/runs/@{workflow()?['run']?['name']}\">実行の詳細</a></p>"
+                        },
+                        "authentication": {
+                          "type": "Raw",
+                          "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "文字コードの誤りで終了する": {
+                  "runAfter": {
+                    "文字コードの誤りの通知先の確認": [
+                      "Succeeded",
+                      "Failed",
+                      "Skipped",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "Terminate",
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": {
+                      "message": "UTF-8 として読めない文字があります。CSV を UTF-8 で保存し直してください。"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "引用符で分ける": {
+              "runAfter": {
+                "文字コードの確認": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Compose",
+              "inputs": "@split(outputs('入力ファイル'), '\"')",
+              "description": "奇数番目 (0 始まり) は引用符の内側、偶数番目は外側になる"
+            },
+            "引用符の確認": {
+              "runAfter": {
+                "引用符で分ける": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "equals": [
+                  "@mod(length(outputs('引用符で分ける')), 2)",
+                  0
+                ]
+              },
+              "actions": {
+                "引用符の誤りを応答する": {
+                  "runAfter": {},
+                  "type": "Response",
+                  "kind": "PowerApp",
+                  "inputs": {
+                    "statusCode": 400,
+                    "body": {
+                      "header": "",
+                      "rows": "",
+                      "count": 0,
+                      "message": "引用符が閉じられていません。"
+                    },
+                    "schema": {
+                      "type": "object",
+                      "properties": {
+                        "header": {
+                          "title": "header",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "rows": {
+                          "title": "rows",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "count": {
+                          "title": "count",
+                          "x-ms-dynamically-added": true,
+                          "type": "number"
+                        },
+                        "message": {
+                          "title": "message",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "引用符の誤りの通知先の確認": {
+                  "runAfter": {
+                    "引用符の誤りを応答する": [
+                      "Succeeded",
+                      "Failed"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "contains": [
+                      "@parameters('CSV の読み込み 管理者のメール (ya_loadcsv_adminmail)')",
+                      "@@"
+                    ]
+                  },
+                  "actions": {
+                    "引用符の誤りを管理者に通知する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_office365",
+                          "operationId": "SendEmailV2",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                        },
+                        "parameters": {
+                          "emailMessage/To": "@parameters('CSV の読み込み 管理者のメール (ya_loadcsv_adminmail)')",
+                          "emailMessage/Subject": "[CSV ファイルの読み込み] フローが失敗しました",
+                          "emailMessage/Body": "<p>フロー「CSV ファイルの読み込み」の実行に失敗しました。</p><p>引用符が閉じられていません。</p><p><a href=\"https://make.powerautomate.com/environments/@{workflow()?['tags']?['environmentName']}/flows/@{workflow()?['name']}/runs/@{workflow()?['run']?['name']}\">実行の詳細</a></p>"
+                        },
+                        "authentication": {
+                          "type": "Raw",
+                          "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "引用符の誤りで終了する": {
+                  "runAfter": {
+                    "引用符の誤りの通知先の確認": [
+                      "Succeeded",
+                      "Failed",
+                      "Skipped",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "Terminate",
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": {
+                      "message": "引用符が閉じられていません。"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "区切りを制御文字に置き換える": {
+              "runAfter": {
+                "引用符の確認": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Select",
+              "description": "引用符の外側にある改行を U+001E、カンマを U+001F に置き換える。二重の引用符は、1 つの引用符に戻す",
+              "inputs": {
+                "from": "@range(0, length(outputs('引用符で分ける')))",
+                "select": "@if(equals(mod(item(), 2), 1), outputs('引用符で分ける')[item()], if(and(equals(outputs('引用符で分ける')[item()], ''), greater(item(), 0), less(item(), sub(length(outputs('引用符で分ける')), 1))), '\"', replace(replace(replace(replace(outputs('引用符で分ける')[item()], decodeUriComponent('%0D%0A'), decodeUriComponent('%0A')), decodeUriComponent('%0D'), decodeUriComponent('%0A')), decodeUriComponent('%0A'), decodeUriComponent('%1E')), ',', decodeUriComponent('%1F'))))"
+              }
+            },
+            "空の行を除く": {
+              "runAfter": {
+                "区切りを制御文字に置き換える": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Query",
+              "inputs": {
+                "from": "@split(join(body('区切りを制御文字に置き換える'), ''), decodeUriComponent('%1E'))",
+                "where": "@not(equals(item(), ''))"
+              }
+            },
+            "行の確認": {
+              "runAfter": {
+                "空の行を除く": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "equals": [
+                  "@length(body('空の行を除く'))",
+                  0
+                ]
+              },
+              "actions": {
+                "行の誤りを応答する": {
+                  "runAfter": {},
+                  "type": "Response",
+                  "kind": "PowerApp",
+                  "inputs": {
+                    "statusCode": 400,
+                    "body": {
+                      "header": "",
+                      "rows": "",
+                      "count": 0,
+                      "message": "ファイルに行がありません。"
+                    },
+                    "schema": {
+                      "type": "object",
+                      "properties": {
+                        "header": {
+                          "title": "header",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "rows": {
+                          "title": "rows",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "count": {
+                          "title": "count",
+                          "x-ms-dynamically-added": true,
+                          "type": "number"
+                        },
+                        "message": {
+                          "title": "message",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "行の誤りの通知先の確認": {
+                  "runAfter": {
+                    "行の誤りを応答する": [
+                      "Succeeded",
+                      "Failed"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "contains": [
+                      "@parameters('CSV の読み込み 管理者のメール (ya_loadcsv_adminmail)')",
+                      "@@"
+                    ]
+                  },
+                  "actions": {
+                    "行の誤りを管理者に通知する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_office365",
+                          "operationId": "SendEmailV2",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                        },
+                        "parameters": {
+                          "emailMessage/To": "@parameters('CSV の読み込み 管理者のメール (ya_loadcsv_adminmail)')",
+                          "emailMessage/Subject": "[CSV ファイルの読み込み] フローが失敗しました",
+                          "emailMessage/Body": "<p>フロー「CSV ファイルの読み込み」の実行に失敗しました。</p><p>ファイルに行がありません。</p><p><a href=\"https://make.powerautomate.com/environments/@{workflow()?['tags']?['environmentName']}/flows/@{workflow()?['name']}/runs/@{workflow()?['run']?['name']}\">実行の詳細</a></p>"
+                        },
+                        "authentication": {
+                          "type": "Raw",
+                          "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "行の誤りで終了する": {
+                  "runAfter": {
+                    "行の誤りの通知先の確認": [
+                      "Succeeded",
+                      "Failed",
+                      "Skipped",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "Terminate",
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": {
+                      "message": "ファイルに行がありません。"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "行を列に分ける": {
+              "runAfter": {
+                "行の確認": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Select",
+              "inputs": {
+                "from": "@body('空の行を除く')",
+                "select": "@split(item(), decodeUriComponent('%1F'))"
+              }
+            },
+            "列の数が違う行": {
+              "runAfter": {
+                "行を列に分ける": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Query",
+              "inputs": {
+                "from": "@body('行を列に分ける')",
+                "where": "@not(equals(length(item()), length(first(body('行を列に分ける')))))"
+              }
+            },
+            "列の数の確認": {
+              "runAfter": {
+                "列の数が違う行": [
+                  "Succeeded"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "greater": [
+                  "@length(body('列の数が違う行'))",
+                  0
+                ]
+              },
+              "actions": {
+                "列の数の誤りを応答する": {
+                  "runAfter": {},
+                  "type": "Response",
+                  "kind": "PowerApp",
+                  "inputs": {
+                    "statusCode": 400,
+                    "body": {
+                      "header": "",
+                      "rows": "",
+                      "count": 0,
+                      "message": "列の数が見出しと異なる行があります。"
+                    },
+                    "schema": {
+                      "type": "object",
+                      "properties": {
+                        "header": {
+                          "title": "header",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "rows": {
+                          "title": "rows",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        },
+                        "count": {
+                          "title": "count",
+                          "x-ms-dynamically-added": true,
+                          "type": "number"
+                        },
+                        "message": {
+                          "title": "message",
+                          "x-ms-dynamically-added": true,
+                          "type": "string"
+                        }
+                      }
+                    }
+                  }
+                },
+                "列の数の誤りの通知先の確認": {
+                  "runAfter": {
+                    "列の数の誤りを応答する": [
+                      "Succeeded",
+                      "Failed"
+                    ]
+                  },
+                  "type": "If",
+                  "expression": {
+                    "contains": [
+                      "@parameters('CSV の読み込み 管理者のメール (ya_loadcsv_adminmail)')",
+                      "@@"
+                    ]
+                  },
+                  "actions": {
+                    "列の数の誤りを管理者に通知する": {
+                      "runAfter": {},
+                      "type": "OpenApiConnection",
+                      "inputs": {
+                        "host": {
+                          "connectionName": "shared_office365",
+                          "operationId": "SendEmailV2",
+                          "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                        },
+                        "parameters": {
+                          "emailMessage/To": "@parameters('CSV の読み込み 管理者のメール (ya_loadcsv_adminmail)')",
+                          "emailMessage/Subject": "[CSV ファイルの読み込み] フローが失敗しました",
+                          "emailMessage/Body": "<p>フロー「CSV ファイルの読み込み」の実行に失敗しました。</p><p>列の数が見出しと異なる行があります。</p><p><a href=\"https://make.powerautomate.com/environments/@{workflow()?['tags']?['environmentName']}/flows/@{workflow()?['name']}/runs/@{workflow()?['run']?['name']}\">実行の詳細</a></p>"
+                        },
+                        "authentication": {
+                          "type": "Raw",
+                          "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                        }
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                },
+                "列の数の誤りで終了する": {
+                  "runAfter": {
+                    "列の数の誤りの通知先の確認": [
+                      "Succeeded",
+                      "Failed",
+                      "Skipped",
+                      "TimedOut"
+                    ]
+                  },
+                  "type": "Terminate",
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": {
+                      "message": "列の数が見出しと異なる行があります。"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "データの行": {
+              "runAfter": {
+                "列の数の確認": [
+                  "Succeeded"
+                ]
+              },
+              "type": "Compose",
+              "inputs": "@skip(body('行を列に分ける'), 1)",
+              "description": "見出しの行を除く"
+            }
+          }
+        },
+        "PowerApp_または_Flow_に応答する": {
+          "runAfter": {
+            "読み込み": [
+              "Succeeded"
+            ]
+          },
+          "type": "Response",
+          "kind": "PowerApp",
+          "inputs": {
+            "statusCode": 200,
+            "body": {
+              "header": "@{string(first(body('行を列に分ける')))}",
+              "rows": "@{string(outputs('データの行'))}",
+              "count": "@length(outputs('データの行'))",
+              "message": ""
+            },
+            "schema": {
+              "type": "object",
+              "properties": {
+                "header": {
+                  "title": "header",
+                  "x-ms-dynamically-added": true,
+                  "type": "string"
+                },
+                "rows": {
+                  "title": "rows",
+                  "x-ms-dynamically-added": true,
+                  "type": "string"
+                },
+                "count": {
+                  "title": "count",
+                  "x-ms-dynamically-added": true,
+                  "type": "number"
+                },
+                "message": {
+                  "title": "message",
+                  "x-ms-dynamically-added": true,
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "失敗したときの処理": {
+          "runAfter": {
+            "読み込み": [
+              "Failed",
+              "TimedOut"
+            ]
+          },
+          "type": "Scope",
+          "actions": {
+            "失敗を応答する": {
+              "runAfter": {},
+              "type": "Response",
+              "kind": "PowerApp",
+              "inputs": {
+                "statusCode": 400,
+                "body": {
+                  "header": "",
+                  "rows": "",
+                  "count": 0,
+                  "message": "CSV の読み込みに失敗しました。"
+                },
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "header": {
+                      "title": "header",
+                      "x-ms-dynamically-added": true,
+                      "type": "string"
+                    },
+                    "rows": {
+                      "title": "rows",
+                      "x-ms-dynamically-added": true,
+                      "type": "string"
+                    },
+                    "count": {
+                      "title": "count",
+                      "x-ms-dynamically-added": true,
+                      "type": "number"
+                    },
+                    "message": {
+                      "title": "message",
+                      "x-ms-dynamically-added": true,
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            },
+            "失敗の通知先の確認": {
+              "runAfter": {
+                "失敗を応答する": [
+                  "Succeeded",
+                  "Failed"
+                ]
+              },
+              "type": "If",
+              "expression": {
+                "contains": [
+                  "@parameters('CSV の読み込み 管理者のメール (ya_loadcsv_adminmail)')",
+                  "@@"
+                ]
+              },
+              "actions": {
+                "失敗を管理者に通知する": {
+                  "runAfter": {},
+                  "type": "OpenApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connectionName": "shared_office365",
+                      "operationId": "SendEmailV2",
+                      "apiId": "/providers/Microsoft.PowerApps/apis/shared_office365"
+                    },
+                    "parameters": {
+                      "emailMessage/To": "@parameters('CSV の読み込み 管理者のメール (ya_loadcsv_adminmail)')",
+                      "emailMessage/Subject": "[CSV ファイルの読み込み] フローが失敗しました",
+                      "emailMessage/Body": "<p>フロー「CSV ファイルの読み込み」の実行に失敗しました。</p><p>CSV の読み込みに失敗しました。</p><p><a href=\"https://make.powerautomate.com/environments/@{workflow()?['tags']?['environmentName']}/flows/@{workflow()?['name']}/runs/@{workflow()?['run']?['name']}\">実行の詳細</a></p>"
+                    },
+                    "authentication": {
+                      "type": "Raw",
+                      "value": "@json(decodeBase64(triggerOutputs().headers['X-MS-APIM-Tokens']))['$ConnectionKey']"
+                    }
+                  }
+                }
+              },
+              "else": {
+                "actions": {}
+              }
+            },
+            "失敗で終了する": {
+              "runAfter": {
+                "失敗の通知先の確認": [
+                  "Succeeded",
+                  "Failed",
+                  "Skipped",
+                  "TimedOut"
+                ]
+              },
+              "type": "Terminate",
+              "inputs": {
+                "runStatus": "Failed",
+                "runError": {
+                  "message": "CSV の読み込みに失敗しました。"
+                }
+              }
+            }
+          }
+        }
+      },
+      "outputs": {}
+    }
+  },
+  "schemaVersion": "1.0.0.0"
+}
