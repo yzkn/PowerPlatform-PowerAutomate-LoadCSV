@@ -1,0 +1,76 @@
+{
+  "properties": {
+    "connectionReferences": {},
+    "definition": {
+      "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+      "contentVersion": "1.0.0.0",
+      "parameters": {
+        "$connections": {
+          "defaultValue": {},
+          "type": "Object"
+        },
+        "$authentication": {
+          "defaultValue": {},
+          "type": "SecureObject"
+        }
+      },
+      "triggers": {
+        "manual": {
+          "type": "Request",
+          "kind": "Button",
+          "inputs": {
+            "schema": {
+              "type": "object",
+              "properties": {},
+              "required": []
+            }
+          }
+        }
+      },
+      "actions": {
+        "サンプルの_CSV": {
+          "runAfter": {},
+          "type": "Compose",
+          "inputs": "氏名,住所,備考\r\n山田 太郎,\"東京都千代田区1-1, 101\",\"1 行目\r\n2 行目\"\r\n鈴木 花子,大阪府大阪市2-2,\"通称 \"\"はな\"\"\"\r\n"
+        },
+        "CSVファイルの読み込み": {
+          "runAfter": {
+            "サンプルの_CSV": [
+              "Succeeded"
+            ]
+          },
+          "type": "Workflow",
+          "inputs": {
+            "host": {
+              "workflowReferenceName": "c5e19a37-4d82-4b60-9f2e-7a1836d0b54c"
+            },
+            "body": {
+              "file": {
+                "name": "sample.csv",
+                "contentBytes": "@{base64(outputs('サンプルの_CSV'))}"
+              }
+            }
+          }
+        },
+        "列に名前を付ける": {
+          "runAfter": {
+            "CSVファイルの読み込み": [
+              "Succeeded"
+            ]
+          },
+          "type": "Select",
+          "inputs": {
+            "from": "@json(body('CSVファイルの読み込み')?['rows'])",
+            "select": {
+              "氏名": "@item()[0]",
+              "住所": "@item()[1]",
+              "備考": "@item()[2]"
+            }
+          }
+        }
+      },
+      "outputs": {}
+    }
+  },
+  "schemaVersion": "1.0.0.0"
+}
